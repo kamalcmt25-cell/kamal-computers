@@ -5426,5 +5426,111 @@ if (sessionStorage.getItem('kc_logged_in') === 'true') {
   refreshStorageInfo();
 }
 </script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script>
+(function () {
+  const firebaseConfig = {
+    apiKey: "AIzaSyAQVXd4H6M0GkZeFBZrNrWRN2fKRQ0x3jM",
+    authDomain: "kamal-computers.firebaseapp.com",
+    databaseURL: "https://kamal-computers-default-rtdb.asia-southeast1.firebasedatabase.app",
+    projectId: "kamal-computers",
+    storageBucket: "kamal-computers.firebasestorage.app",
+    messagingSenderId: "935326511963",
+    appId: "1:935326511963:web:3baa2adedfb8886850607e"
+  };
+
+  firebase.initializeApp(firebaseConfig);
+  const db = firebase.database();
+  const SYNC_KEYS = [
+    "kc_services", "kc_orders", "kc_qr_payments", "kc_papers",
+    "kc_paper_orders", "kc_jobs", "kc_config", "kc_customers"
+  ];
+  let applyingRemote = false;
+
+  const origSetStorage = window.setStorage;
+  window.setStorage = function (key, data) {
+    const ok = origSetStorage(key, data);
+    if (ok && !applyingRemote && SYNC_KEYS.includes(key)) {
+      db.ref("portal/" + key).set(data).catch(() => {});
+    }
+    return ok;
+  };
+
+  function syncMediaToCloud() {
+    const logo = localStorage.getItem("kc_logo");
+    const qr = localStorage.getItem("kc_bqr_image");
+    if (logo) db.ref("portal/kc_logo").set(logo).catch(() => {});
+    if (qr) db.ref("portal/kc_bqr_image").set(qr).catch(() => {});
+  }
+
+  db.ref("portal").on("value", (snap) => {
+    const val = snap.val();
+    if (!val) {
+      SYNC_KEYS.forEach((k) => {
+        const cur = getStorage(k, null);
+        if (cur !== null) db.ref("portal/" + k).set(cur).catch(() => {});
+      });
+      syncMediaToCloud();
+      return;
+    }
+    applyingRemote = true;
+    try {
+      if (Array.isArray(val.kc_services)) { services = val.kc_services; localStorage.setItem("kc_services", JSON.stringify(services)); }
+      if (Array.isArray(val.kc_orders)) { orders = val.kc_orders; localStorage.setItem("kc_orders", JSON.stringify(orders)); }
+      if (Array.isArray(val.kc_qr_payments)) { qrPayments = val.kc_qr_payments; localStorage.setItem("kc_qr_payments", JSON.stringify(qrPayments)); }
+      if (Array.isArray(val.kc_papers)) { papers = val.kc_papers; localStorage.setItem("kc_papers", JSON.stringify(papers)); }
+      if (Array.isArray(val.kc_paper_orders)) { paperOrders = val.kc_paper_orders; localStorage.setItem("kc_paper_orders", JSON.stringify(paperOrders)); }
+      if (Array.isArray(val.kc_jobs)) { jobCirculars = val.kc_jobs; localStorage.setItem("kc_jobs", JSON.stringify(jobCirculars)); }
+      if (Array.isArray(val.kc_customers)) { customers = val.kc_customers; localStorage.setItem("kc_customers", JSON.stringify(customers)); }
+      if (val.kc_config && typeof val.kc_config === "object") {
+        siteConfig = { ...DEFAULT_CONFIG, ...val.kc_config };
+        localStorage.setItem("kc_config", JSON.stringify(siteConfig));
+      }
+      if (typeof val.kc_logo === "string") { siteLogo = val.kc_logo; localStorage.setItem("kc_logo", siteLogo); }
+      if (typeof val.kc_bqr_image === "string") { customBanglaQR = val.kc_bqr_image; localStorage.setItem("kc_bqr_image", customBanglaQR); }
+
+      applySiteConfig();
+      renderServices();
+      renderJobs();
+      renderPaperShop();
+      updateAccountNavLabel();
+      if (getCurrentCustomer()) renderAccountPage();
+      if (sessionStorage.getItem("kc_logged_in") === "true") {
+        renderAdminOrders();
+        renderAdminQRPayments();
+        renderAdminServices();
+        renderAllNewAdmin();
+      }
+    } finally {
+      applyingRemote = false;
+    }
+  });
+
+  window.addEventListener("load", () => {
+    const origUploadLogo = window.uploadLogo;
+    if (origUploadLogo) {
+      window.uploadLogo = async function (ev) {
+        await origUploadLogo(ev);
+        if (siteLogo) db.ref("portal/kc_logo").set(siteLogo).catch(() => {});
+      };
+    }
+    const origRemoveLogo = window.removeLogo;
+    if (origRemoveLogo) {
+      window.removeLogo = function () {
+        origRemoveLogo();
+        db.ref("portal/kc_logo").remove().catch(() => {});
+      };
+    }
+    const origUploadQR = window.uploadBanglaQRImage;
+    if (origUploadQR) {
+      window.uploadBanglaQRImage = async function (ev) {
+        await origUploadQR(ev);
+        if (customBanglaQR) db.ref("portal/kc_bqr_image").set(customBanglaQR).catch(() => {});
+      };
+    }
+  });
+})();
+</script>
 </body>
 </html>
