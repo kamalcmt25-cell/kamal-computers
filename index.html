@@ -1408,6 +1408,13 @@
                     <label>পাসওয়ার্ড আবার লিখুন *</label>
                     <div class="pw-wrap"><input type="password" id="acc-reg-pass2" required placeholder="Confirm Password / আবার লিখুন" autocomplete="new-password"><button type="button" class="pw-eye" onclick="togglePasswordEye('acc-reg-pass2', this)" title="পাসওয়ার্ড দেখুন">👁️</button></div>
                   </div>
+<div class="field">
+  <label for="customerPhotoInput">কাস্টমারের ছবি (ঐচ্ছিক)</label>
+  <input type="file" id="customerPhotoInput" accept="image/*">
+  <div id="customerPhotoPreviewWrap" style="margin-top:8px;display:none;">
+    <img id="customerPhotoPreview" alt="প্রিভিউ" style="width:72px;height:72px;border-radius:50%;object-fit:cover;border:1px solid #cbd5e1;">
+  </div>
+</div>
                   <button type="submit" class="submit-btn" id="acc-reg-btn">অ্যাকাউন্ট খুলুন ও কোড পাঠান</button>
                   <div id="acc-reg-msg" class="form-msg"></div>
                 </form>
@@ -5631,6 +5638,180 @@ if (sessionStorage.getItem('kc_logged_in') === 'true') {
     initJobs = count;
   });
 })();
+</script>
+<script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
+<script>
+  const EMAILJS_CONFIG = {
+    publicKey: "4y8HG988CgnLHugBT",
+    serviceId: "service_exl2zbd",
+    templateId: "template_z7fvgxa"
+  };
+  emailjs.init({ publicKey: EMAILJS_CONFIG.publicKey });
+</script>
+<script>
+  function fileToCompressedBase64(file, maxSize = 240, quality = 0.72) {
+    return new Promise((resolve, reject) => {
+      if (!file || !file.type.startsWith("image/")) {
+        return reject(new Error("দয়া করে একটি ছবি নির্বাচন করুন।"));
+      }
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onload = () => {
+          const scale = Math.min(maxSize / img.width, maxSize / img.height, 1);
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL("image/jpeg", quality));
+        };
+        img.onerror = reject;
+        img.src = e.target.result;
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  }
+
+  let selectedCustomerPhotoBase64 = "";
+
+  document.getElementById("customerPhotoInput")?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    const wrap = document.getElementById("customerPhotoPreviewWrap");
+    const img = document.getElementById("customerPhotoPreview");
+
+    if (!file) {
+      selectedCustomerPhotoBase64 = "";
+      if (wrap) wrap.style.display = "none";
+      return;
+    }
+
+    try {
+      selectedCustomerPhotoBase64 = await fileToCompressedBase64(file);
+      if (img) img.src = selectedCustomerPhotoBase64;
+      if (wrap) wrap.style.display = "block";
+    } catch (err) {
+      alert(err.message || "ছবি প্রসেস করা যায়নি।");
+      e.target.value = "";
+    }
+  });
+
+  function generateOtp() {
+    return String(Math.floor(100000 + Math.random() * 900000));
+  }
+
+  function getExpiryLabel(minutes = 5) {
+    const exp = new Date(Date.now() + minutes * 60 * 1000);
+    return exp.toLocaleTimeString("bn-BD", { hour: "2-digit", minute: "2-digit" });
+  }
+
+  async function sendCustomerOtp({ name, email }) {
+    const otp = generateOtp();
+    const expiryTime = Date.now() + 5 * 60 * 1000;
+    const timeLabel = getExpiryLabel(5);
+
+    await emailjs.send(EMAILJS_CONFIG.serviceId, EMAILJS_CONFIG.templateId, {
+      to_email: email,
+      to_name: name,
+      otp_code: otp,
+      time: timeLabel
+    });
+
+    sessionStorage.setItem("pendingOtp", JSON.stringify({ email, otp, expiryTime }));
+    return true;
+  }
+
+  async function verifyOtpAndSaveCustomer(db, ref, set, { userId, name, email, phone, photoFile }) {
+    const raw = sessionStorage.getItem("pendingOtp");
+    if (!raw) throw new Error("আগে OTP পাঠান।");
+
+    const { email: savedEmail, otp, expiryTime } = JSON.parse(raw);
+    const enteredOtp = document.getElementById("acc-verify-code").value.trim();
+
+    if (savedEmail !== email) throw new Error("ইমেইল মেলেনি।");
+    if (Date.now() > expiryTime) throw new Error("OTP-এর ৫ মিনিট মেয়াদ শেষ হয়ে গেছে।");
+    if (enteredOtp !== otp) throw new Error("ভুল OTP দিয়েছেন।");
+
+    const photoBase64 = photoFile
+      ? await fileToCompressedBase64(photoFile)
+      : (selectedCustomerPhotoBase64 || "");
+
+    await set(ref(db, `customers/${userId}`), {
+      name,
+      email,
+      phone,
+      photoBase64,
+      verified: true,
+      verifiedAt: Date.now()
+    });
+
+    sessionStorage.removeItem("pendingOtp");
+    selectedCustomerPhotoBase64 = "";
+  }
+</script>
+<!-- ১. বড় ছবি দেখার Modal (</body>-এর ঠিক আগে রাখুন) -->
+<div id="kcPhotoModal" onclick="closeCustomerPhotoModal(event)" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(15,23,42,0.82);align-items:center;justify-content:center;padding:16px;">
+  <div style="position:relative;max-width:440px;width:100%;background:#ffffff;border-radius:14px;padding:14px;box-shadow:0 20px 50px rgba(0,0,0,0.35);text-align:center;">
+    <button type="button" onclick="closeCustomerPhotoModal()" aria-label="বন্ধ করুন" style="position:absolute;top:10px;right:10px;width:34px;height:34px;border:none;border-radius:50%;background:#e2e8f0;color:#0f172a;font-size:18px;font-weight:700;cursor:pointer;">✕</button>
+    <img id="kcPhotoModalImg" src="" alt="কাস্টমারের ছবি" style="width:100%;max-height:72vh;object-fit:contain;border-radius:10px;background:#f8fafc;">
+    <div id="kcPhotoModalCaption" style="margin-top:10px;font-weight:700;color:#0f172a;"></div>
+  </div>
+</div>
+
+<!-- ২ ও ৩. Modal নিয়ন্ত্রণ + আপডেট করা renderAdminCustomers -->
+<script>
+  function openCustomerPhotoModal(src, name = "কাস্টমারের ছবি") {
+    const modal = document.getElementById("kcPhotoModal");
+    const img = document.getElementById("kcPhotoModalImg");
+    const caption = document.getElementById("kcPhotoModalCaption");
+    if (!modal || !img || !src) return;
+
+    img.src = src;
+    img.alt = name;
+    if (caption) caption.textContent = name;
+    modal.style.display = "flex";
+  }
+
+  function closeCustomerPhotoModal(event) {
+    const modal = document.getElementById("kcPhotoModal");
+    if (!modal) return;
+    if (!event || event.target === modal) {
+      modal.style.display = "none";
+      const img = document.getElementById("kcPhotoModalImg");
+      if (img) img.src = "";
+    }
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeCustomerPhotoModal();
+  });
+
+  function renderAdminCustomers(customersObj) {
+    const tbody = document.getElementById("adminCustomersBody");
+    if (!tbody) return;
+    tbody.innerHTML = "";
+
+    for (const [id, c] of Object.entries(customersObj || {})) {
+      const safeName = String(c.name || "কাস্টমার").replace(/"/g, "&quot;");
+      const avatar = c.photoBase64
+        ? `<img src="${c.photoBase64}" alt="${safeName}" title="বড় করে দেখতে ক্লিক করুন" onclick='openCustomerPhotoModal(${JSON.stringify(c.photoBase64)}, ${JSON.stringify(c.name || "কাস্টমার")})' style="width:40px;height:40px;border-radius:50%;object-fit:cover;cursor:pointer;border:1px solid #cbd5e1;">`
+        : `<div style="width:40px;height:40px;border-radius:50%;background:#e5e7eb;display:flex;align-items:center;justify-content:center;font-weight:700;">${(c.name || "?")[0]}</div>`;
+
+      const badge = c.verified
+        ? `<span style="color:#065f46;background:#d1fae5;padding:2px 8px;border-radius:999px;font-size:12px;">Verified</span>`
+        : `<span style="color:#92400e;background:#fef3c7;padding:2px 8px;border-radius:999px;font-size:12px;">Pending</span>`;
+
+      tbody.insertAdjacentHTML("beforeend", `
+        <tr data-id="${id}">
+          <td>${avatar}</td>
+          <td>${c.name || ""}</td>
+          <td>${c.email || ""}<br><small>${c.phone || ""}</small></td>
+          <td>${badge}</td>
+        </tr>
+      `);
+    }
+  }
 </script>
 </body>
 </html>
